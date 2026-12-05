@@ -45,11 +45,17 @@ const login = async (req, res) => {
 const register = async (req, res) => {
   const { name, username, password } = req.body;
 
+  if (!name || !username || !password) {
+    return res
+      .status(httpStatus.BAD_REQUEST)
+      .json({ message: "Name, username, and password are required" });
+  }
+
   try {
     const existingUser = await User.findOne({ username });
     if (existingUser) {
       return res
-        .status(httpStatus.FOUND)
+        .status(httpStatus.CONFLICT)
         .json({ message: "User already exists" });
     }
 
@@ -67,39 +73,70 @@ const register = async (req, res) => {
       .status(httpStatus.CREATED)
       .json({ message: "User registered successfully" });
   } catch (e) {
-    res.json({ message: ` Something went wrong ${e.message}` });
+    return res
+      .status(httpStatus.INTERNAL_SERVER_ERROR)
+      .json({ message: `Something went wrong ${e.message}` });
   }
 };
 
-const getUserHistory =  async (req , res) => {
-    const {token} = req.query;
+const getUserHistory = async (req, res) => {
+  const { token } = req.query;
 
-    try {
-      const user = await User.findOne({ token : token });
-      const meetings = await Meeting.find({user_id : user.username});
-      res.json(meetings);
-    } catch(e) {
-      res.json({message: ` Something went wrong ${e.message}`});
+  if (!token) {
+    return res
+      .status(httpStatus.BAD_REQUEST)
+      .json({ message: "Token is required" });
+  }
+
+  try {
+    const user = await User.findOne({ token: token });
+    if (!user) {
+      return res
+        .status(httpStatus.UNAUTHORIZED)
+        .json({ message: "Invalid or expired token" });
     }
-}
+    const meetings = await Meeting.find({ user_id: user.username });
+    return res.status(httpStatus.OK).json(meetings);
+  } catch (e) {
+    return res
+      .status(httpStatus.INTERNAL_SERVER_ERROR)
+      .json({ message: `Something went wrong ${e.message}` });
+  }
+};
 
-const addToHistory = async (req , res) => {
-    const {token , meeting_Code} = req.body;
+const addToHistory = async (req, res) => {
+  const { token, meeting_code, meeting_Code } = req.body;
+  const code = meeting_code || meeting_Code;
 
-    try {
-      const user = await User.findOne({ token : token });
+  if (!token || !code) {
+    return res
+      .status(httpStatus.BAD_REQUEST)
+      .json({ message: "Token and meeting code are required" });
+  }
 
-      const newMeeting = new Meeting({
-        user_id : user.username,
-        meetingCode : meeting_Code
-      });
-
-      await newMeeting.save();
-
-      res.status(httpStatus.CREATED).json({message : "Meeting added to history"});
-    } catch(e) {
-      res.json({message: ` Something went wrong ${e.message}`});
+  try {
+    const user = await User.findOne({ token: token });
+    if (!user) {
+      return res
+        .status(httpStatus.UNAUTHORIZED)
+        .json({ message: "Invalid or expired token" });
     }
-}
+
+    const newMeeting = new Meeting({
+      user_id: user.username,
+      meetingCode: code,
+    });
+
+    await newMeeting.save();
+
+    return res
+      .status(httpStatus.CREATED)
+      .json({ message: "Meeting added to history" });
+  } catch (e) {
+    return res
+      .status(httpStatus.INTERNAL_SERVER_ERROR)
+      .json({ message: `Something went wrong ${e.message}` });
+  }
+};
 
 export { login, register , getUserHistory , addToHistory };
