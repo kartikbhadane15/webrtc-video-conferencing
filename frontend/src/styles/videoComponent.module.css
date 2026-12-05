@@ -316,6 +316,51 @@
     transform: scale(1.2);
 }
 
+.participantsList {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.participantRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.65rem 0.85rem;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.participantInfo {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+}
+
+.participantAvatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    color: #0b1120;
+    font-weight: 800;
+    font-size: 0.85rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-transform: uppercase;
+}
+
+.participantName {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #f8fafc;
+}
+
 .endCallBtn {
     background: #ef4444 !important;
     color: #ffffff !important;

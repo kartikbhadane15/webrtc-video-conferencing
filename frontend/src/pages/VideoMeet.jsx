@@ -87,6 +87,8 @@ export default function VideoMeetComponent() {
 
     let [showReactions, setShowReactions] = useState(false)
 
+    let [showParticipants, setShowParticipants] = useState(false)
+
     // TODO
     // if(isChrome() === false) {
 
@@ -96,6 +98,22 @@ export default function VideoMeetComponent() {
     useEffect(() => {
         console.log("HELLO")
         getPermissions();
+
+        return () => {
+            try {
+                window.localStream?.getTracks().forEach(track => track.stop());
+            } catch (e) { }
+            Object.keys(connections).forEach((id) => {
+                try {
+                    connections[id].close();
+                } catch (e) { }
+                delete connections[id];
+            });
+            if (socketRef.current) {
+                socketRef.current.disconnect();
+                socketRef.current = null;
+            }
+        };
     }, [])
 
     let getDislayMedia = () => {
@@ -485,10 +503,21 @@ export default function VideoMeetComponent() {
             let tracks = localVideoref.current.srcObject.getTracks()
             tracks.forEach(track => track.stop())
         } catch (e) { }
+        Object.keys(connections).forEach((id) => {
+            try {
+                connections[id].close();
+            } catch (e) { }
+            delete connections[id];
+        });
+        if (socketRef.current) {
+            socketRef.current.disconnect();
+            socketRef.current = null;
+        }
         window.location.href = "/"
     }
 
     let openChat = () => {
+        setShowParticipants(false);
         setModal(true);
         setNewMessages(0);
     }
@@ -551,6 +580,9 @@ export default function VideoMeetComponent() {
     const reactionEmojis = ['👍', '❤️', '😂', '👏', '🎉', '🔥'];
 
     const participantCount = Math.max(1, Object.keys(participants).length || (videos.length + 1));
+    const participantEntries = Object.keys(participants).length > 0
+        ? Object.entries(participants)
+        : [[socketIdRef.current || 'local', username.trim() || 'You']];
 
 
     return (
@@ -745,7 +777,13 @@ export default function VideoMeetComponent() {
 
                         <Tooltip title={`${participantCount} participant${participantCount === 1 ? '' : 's'} in call`}>
                             <Badge badgeContent={participantCount} max={99} color='primary'>
-                                <IconButton className={styles.controlBtn} disableRipple>
+                                <IconButton
+                                    onClick={() => {
+                                        setModal(false);
+                                        setShowParticipants((prev) => !prev);
+                                    }}
+                                    className={`${styles.controlBtn} ${showParticipants ? styles.controlBtnActive : ''}`}
+                                >
                                     <PeopleIcon />
                                 </IconButton>
                             </Badge>
@@ -762,6 +800,40 @@ export default function VideoMeetComponent() {
                         onClose={() => setCopied(false)}
                         message="Invite link copied to clipboard!"
                     />
+
+                    {showParticipants && (
+                        <div className={styles.chatRoom}>
+                            <div className={styles.chatContainer}>
+                                <div className={styles.chatHeader}>
+                                    <h2>Participants ({participantCount})</h2>
+                                    <IconButton onClick={() => setShowParticipants(false)} size="small" sx={{ color: '#94a3b8' }}>
+                                        <CloseIcon />
+                                    </IconButton>
+                                </div>
+
+                                <div className={styles.participantsList}>
+                                    {participantEntries.map(([id, name]) => {
+                                        const isMe = id === socketIdRef.current || id === 'local';
+                                        const displayName = name || 'Guest';
+                                        const isRaised = isMe ? handRaised : Boolean(raisedHands[id]);
+                                        return (
+                                            <div className={styles.participantRow} key={id}>
+                                                <div className={styles.participantInfo}>
+                                                    <span className={styles.participantAvatar}>
+                                                        {displayName.charAt(0)}
+                                                    </span>
+                                                    <span className={styles.participantName}>
+                                                        {displayName}{isMe ? ' (You)' : ''}
+                                                    </span>
+                                                </div>
+                                                {isRaised && <span title="Hand raised">✋</span>}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     {showModal && (
                         <div className={styles.chatRoom}>

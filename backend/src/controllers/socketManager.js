@@ -34,10 +34,40 @@ export const connectToSocket = (server) => {
             if (connections[path] === undefined) {
                 connections[path] = [];
             }
-            connections[path].push(socket.id);
+
+            const displayName = (typeof username === "string" && username.trim()) ? username.trim() : "Guest";
+
+            if (displayName !== "Guest") {
+                const duplicateIds = connections[path].filter(
+                    (id) => id !== socket.id && usernames[id] && usernames[id].toLowerCase() === displayName.toLowerCase()
+                );
+
+                duplicateIds.forEach((oldId) => {
+                    const idx = connections[path].indexOf(oldId);
+                    if (idx !== -1) {
+                        connections[path].splice(idx, 1);
+                    }
+                    delete usernames[oldId];
+                    delete raisedHands[oldId];
+                    delete timeOnline[oldId];
+
+                    connections[path].forEach((elem) => {
+                        io.to(elem).emit("user-left", oldId);
+                    });
+
+                    const oldSocket = io.sockets.sockets.get(oldId);
+                    if (oldSocket) {
+                        oldSocket.disconnect(true);
+                    }
+                });
+            }
+
+            if (!connections[path].includes(socket.id)) {
+                connections[path].push(socket.id);
+            }
 
             timeOnline[socket.id] = new Date();
-            usernames[socket.id] = (typeof username === "string" && username.trim()) ? username.trim() : "Guest";
+            usernames[socket.id] = displayName;
 
             const roomUsers = {};
             connections[path].forEach((id) => {
