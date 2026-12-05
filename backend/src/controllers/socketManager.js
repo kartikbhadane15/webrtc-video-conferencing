@@ -3,6 +3,17 @@ import { Server } from "socket.io"
 let connections = {}
 let messages = {}
 let timeOnline = {}
+let usernames = {}
+let raisedHands = {}
+
+const findRoomBySocketId = (socketId) => {
+    for (const [roomKey, members] of Object.entries(connections)) {
+        if (members.includes(socketId)) {
+            return roomKey;
+        }
+    }
+    return null;
+};
 
 export const connectToSocket = (server) => {
     const io = new Server(server, {
@@ -18,7 +29,7 @@ export const connectToSocket = (server) => {
 
         console.log("New connection established with socket id: ", socket.id);
 
-        socket.on("join-call", (path) => {
+        socket.on("join-call", (path, username) => {
 
             if (connections[path] === undefined) {
                 connections[path] = [];
@@ -26,13 +37,15 @@ export const connectToSocket = (server) => {
             connections[path].push(socket.id);
 
             timeOnline[socket.id] = new Date();
+            usernames[socket.id] = (typeof username === "string" && username.trim()) ? username.trim() : "Guest";
 
-            // connections[path].forEach(elem => {
-            //     io.to(elem)
-            // });
+            const roomUsers = {};
+            connections[path].forEach((id) => {
+                roomUsers[id] = usernames[id] || "Guest";
+            });
 
             for(let a = 0; a < connections[path].length; a++) {
-                io.to(connections[path][a]).emit("user-joined", socket.id, connections[path]);
+                io.to(connections[path][a]).emit("user-joined", socket.id, connections[path], roomUsers);
             }
 
             if(messages[path] !== undefined) {
@@ -77,10 +90,36 @@ export const connectToSocket = (server) => {
 
     });
 
+        socket.on("raise-hand", (isRaised) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom) return;
+
+            if (isRaised) {
+                raisedHands[socket.id] = true;
+            } else {
+                delete raisedHands[socket.id];
+            }
+
+            connections[matchingRoom].forEach((elem) => {
+                io.to(elem).emit("raise-hand", socket.id, Boolean(isRaised));
+            });
+        });
+
+        socket.on("emoji-reaction", (emoji) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom || typeof emoji !== "string") return;
+
+            connections[matchingRoom].forEach((elem) => {
+                io.to(elem).emit("emoji-reaction", socket.id, emoji);
+            });
+        });
+
         socket.on("disconnect", () => {
 
             var diffTime = Math.abs(timeOnline[socket.id] - new Date());
             delete timeOnline[socket.id];
+            delete usernames[socket.id];
+            delete raisedHands[socket.id];
 
             for (const [roomKey, value] of Object.entries(connections)) {
                 const index = value.indexOf(socket.id);

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import io from "socket.io-client";
-import { Badge, IconButton, TextField } from '@mui/material';
+import { Badge, IconButton, Snackbar, TextField, Tooltip } from '@mui/material';
 import { Button } from '@mui/material';
 import VideocamIcon from '@mui/icons-material/Videocam';
 import VideocamOffIcon from '@mui/icons-material/VideocamOff'
@@ -12,6 +12,11 @@ import ScreenShareIcon from '@mui/icons-material/ScreenShare';
 import StopScreenShareIcon from '@mui/icons-material/StopScreenShare'
 import ChatIcon from '@mui/icons-material/Chat'
 import CloseIcon from '@mui/icons-material/Close'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import CheckIcon from '@mui/icons-material/Check'
+import PeopleIcon from '@mui/icons-material/People'
+import PanToolIcon from '@mui/icons-material/PanTool'
+import EmojiEmotionsIcon from '@mui/icons-material/EmojiEmotions'
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import server from '../environment';
 
@@ -70,6 +75,18 @@ export default function VideoMeetComponent() {
 
     let [videos, setVideos] = useState([])
 
+    let [participants, setParticipants] = useState({})
+
+    let [copied, setCopied] = useState(false)
+
+    let [handRaised, setHandRaised] = useState(false)
+
+    let [raisedHands, setRaisedHands] = useState({})
+
+    let [reactions, setReactions] = useState({})
+
+    let [showReactions, setShowReactions] = useState(false)
+
     // TODO
     // if(isChrome() === false) {
 
@@ -94,23 +111,30 @@ export default function VideoMeetComponent() {
 
     const getPermissions = async () => {
         try {
-            const videoPermission = await navigator.mediaDevices.getUserMedia({ video: true });
-            if (videoPermission) {
-                setVideoAvailable(true);
-                console.log('Video permission granted');
-            } else {
-                setVideoAvailable(false);
-                console.log('Video permission denied');
-            }
+            let hasVideo = false;
+            let hasAudio = false;
 
-            const audioPermission = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (audioPermission) {
-                setAudioAvailable(true);
-                console.log('Audio permission granted');
-            } else {
-                setAudioAvailable(false);
-                console.log('Audio permission denied');
+            try {
+                const videoPermission = await navigator.mediaDevices.getUserMedia({ video: true });
+                if (videoPermission) {
+                    hasVideo = true;
+                    videoPermission.getTracks().forEach(track => track.stop());
+                }
+            } catch (e) {
+                hasVideo = false;
             }
+            setVideoAvailable(hasVideo);
+
+            try {
+                const audioPermission = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (audioPermission) {
+                    hasAudio = true;
+                    audioPermission.getTracks().forEach(track => track.stop());
+                }
+            } catch (e) {
+                hasAudio = false;
+            }
+            setAudioAvailable(hasAudio);
 
             if (navigator.mediaDevices.getDisplayMedia) {
                 setScreenAvailable(true);
@@ -118,8 +142,11 @@ export default function VideoMeetComponent() {
                 setScreenAvailable(false);
             }
 
-            if (videoAvailable || audioAvailable) {
-                const userMediaStream = await navigator.mediaDevices.getUserMedia({ video: videoAvailable, audio: audioAvailable });
+            setVideo(hasVideo);
+            setAudio(hasAudio);
+
+            if (hasVideo || hasAudio) {
+                const userMediaStream = await navigator.mediaDevices.getUserMedia({ video: hasVideo, audio: hasAudio });
                 if (userMediaStream) {
                     window.localStream = userMediaStream;
                     if (localVideoref.current) {
@@ -140,10 +167,9 @@ export default function VideoMeetComponent() {
         }
     }, [video, audio])
     let getMedia = () => {
-        setVideo(videoAvailable);
-        setAudio(audioAvailable);
+        setVideo((prev) => (prev !== undefined ? prev : videoAvailable));
+        setAudio((prev) => (prev !== undefined ? prev : audioAvailable));
         connectToSocketServer();
-
     }
 
 
@@ -302,11 +328,38 @@ export default function VideoMeetComponent() {
 
         socketRef.current.on('chat-message', addMessage)
 
+        socketRef.current.on('raise-hand', (id, isRaised) => {
+            setRaisedHands((prev) => ({ ...prev, [id]: isRaised }));
+        })
+
+        socketRef.current.on('emoji-reaction', (id, emoji) => {
+            const reactionId = `${Date.now()}-${Math.random()}`;
+            setReactions((prev) => ({ ...prev, [id]: { id: reactionId, emoji } }));
+            setTimeout(() => {
+                setReactions((prev) => {
+                    if (prev[id]?.id !== reactionId) return prev;
+                    const next = { ...prev };
+                    delete next[id];
+                    return next;
+                });
+            }, 2200);
+        })
+
         socketRef.current.on('user-left', (id) => {
             setVideos((videos) => {
                 const updatedVideos = videos.filter((video) => video.socketId !== id);
                 videoRef.current = updatedVideos;
                 return updatedVideos;
+            });
+            setParticipants((prev) => {
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            });
+            setRaisedHands((prev) => {
+                const next = { ...prev };
+                delete next[id];
+                return next;
             });
             if (connections[id]) {
                 try {
@@ -316,7 +369,10 @@ export default function VideoMeetComponent() {
             }
         })
 
-        socketRef.current.on('user-joined', (id, clients) => {
+        socketRef.current.on('user-joined', (id, clients, roomUsers) => {
+            if (roomUsers && typeof roomUsers === 'object') {
+                setParticipants(roomUsers);
+            }
             if (!Array.isArray(clients)) return;
             clients.forEach((socketListId) => {
                 if (connections[socketListId]) return;
@@ -386,7 +442,7 @@ export default function VideoMeetComponent() {
             })
 
         socketRef.current.on('connect', () => {
-            socketRef.current.emit('join-call', window.location.href)
+            socketRef.current.emit('join-call', window.location.href, username)
             socketIdRef.current = socketRef.current.id
         })
     }
@@ -467,6 +523,35 @@ export default function VideoMeetComponent() {
         getMedia();
     }
 
+    const handleCopyInviteLink = async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch (e) {
+            console.log(e);
+        }
+    }
+
+    const handleToggleHand = () => {
+        const next = !handRaised;
+        setHandRaised(next);
+        if (socketRef.current) {
+            socketRef.current.emit('raise-hand', next);
+        }
+    }
+
+    const handleSendReaction = (emoji) => {
+        if (socketRef.current) {
+            socketRef.current.emit('emoji-reaction', emoji);
+        }
+        setShowReactions(false);
+    }
+
+    const reactionEmojis = ['👍', '❤️', '😂', '👏', '🎉', '🔥'];
+
+    const participantCount = Math.max(1, Object.keys(participants).length || (videos.length + 1));
+
 
     return (
         <ThemeProvider theme={darkTheme}>
@@ -475,7 +560,33 @@ export default function VideoMeetComponent() {
                     <div className={styles.lobbyCard}>
                         <div className={styles.lobbyPreviewWrapper}>
                             <video className={styles.lobbyPreviewVideo} ref={localVideoref} autoPlay muted></video>
+                            {video !== true && (
+                                <div className={styles.lobbyCameraOff}>
+                                    <VideocamOffIcon sx={{ fontSize: 40 }} />
+                                    <span>Camera is off</span>
+                                </div>
+                            )}
                             <span className={styles.lobbyPreviewLabel}>Camera Preview</span>
+                            <div className={styles.lobbyMediaControls}>
+                                <Tooltip title={video === true ? "Turn off camera" : "Turn on camera"}>
+                                    <IconButton
+                                        onClick={handleVideo}
+                                        disabled={!videoAvailable}
+                                        className={`${styles.controlBtn} ${video !== true ? styles.controlBtnOff : ''}`}
+                                    >
+                                        {video === true ? <VideocamIcon /> : <VideocamOffIcon />}
+                                    </IconButton>
+                                </Tooltip>
+                                <Tooltip title={audio === true ? "Mute microphone" : "Unmute microphone"}>
+                                    <IconButton
+                                        onClick={handleAudio}
+                                        disabled={!audioAvailable}
+                                        className={`${styles.controlBtn} ${audio !== true ? styles.controlBtnOff : ''}`}
+                                    >
+                                        {audio === true ? <MicIcon /> : <MicOffIcon />}
+                                    </IconButton>
+                                </Tooltip>
+                            </div>
                         </div>
 
                         <div className={styles.lobbyControls}>
@@ -526,13 +637,52 @@ export default function VideoMeetComponent() {
                                             }}
                                             autoPlay
                                         />
+                                        <span className={styles.videoNameTag}>
+                                            {participants[video.socketId] || "Guest"}
+                                        </span>
+                                        {raisedHands[video.socketId] && (
+                                            <span className={styles.handRaisedBadge}>✋ Raised</span>
+                                        )}
+                                        {reactions[video.socketId] && (
+                                            <span key={reactions[video.socketId].id} className={styles.floatingReaction}>
+                                                {reactions[video.socketId].emoji}
+                                            </span>
+                                        )}
                                     </div>
                                 ))}
                             </div>
                         )}
                     </div>
 
-                    <video className={styles.meetUserVideo} ref={localVideoref} autoPlay muted></video>
+                    <div className={styles.localVideoWrapper}>
+                        <video className={styles.meetUserVideo} ref={localVideoref} autoPlay muted></video>
+                        <span className={styles.videoNameTag}>
+                            {username.trim() || "You"} (You)
+                        </span>
+                        {handRaised && (
+                            <span className={styles.handRaisedBadge}>✋</span>
+                        )}
+                        {reactions[socketIdRef.current] && (
+                            <span key={reactions[socketIdRef.current].id} className={styles.floatingReaction}>
+                                {reactions[socketIdRef.current].emoji}
+                            </span>
+                        )}
+                    </div>
+
+                    {showReactions && (
+                        <div className={styles.reactionPicker}>
+                            {reactionEmojis.map((emoji) => (
+                                <button
+                                    key={emoji}
+                                    type="button"
+                                    className={styles.reactionEmojiBtn}
+                                    onClick={() => handleSendReaction(emoji)}
+                                >
+                                    {emoji}
+                                </button>
+                            ))}
+                        </div>
+                    )}
 
                     <div className={styles.buttonContainers}>
                         <IconButton
@@ -569,10 +719,49 @@ export default function VideoMeetComponent() {
                             </IconButton>
                         </Badge>
 
+                        <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
+                            <IconButton
+                                onClick={handleToggleHand}
+                                className={`${styles.controlBtn} ${handRaised ? styles.controlBtnActive : ''}`}
+                            >
+                                <PanToolIcon />
+                            </IconButton>
+                        </Tooltip>
+
+                        <Tooltip title="Send reaction">
+                            <IconButton
+                                onClick={() => setShowReactions((prev) => !prev)}
+                                className={`${styles.controlBtn} ${showReactions ? styles.controlBtnActive : ''}`}
+                            >
+                                <EmojiEmotionsIcon />
+                            </IconButton>
+                        </Tooltip>
+
+                        <Tooltip title={copied ? "Link copied!" : "Copy invite link"}>
+                            <IconButton onClick={handleCopyInviteLink} className={styles.controlBtn}>
+                                {copied ? <CheckIcon /> : <ContentCopyIcon />}
+                            </IconButton>
+                        </Tooltip>
+
+                        <Tooltip title={`${participantCount} participant${participantCount === 1 ? '' : 's'} in call`}>
+                            <Badge badgeContent={participantCount} max={99} color='primary'>
+                                <IconButton className={styles.controlBtn} disableRipple>
+                                    <PeopleIcon />
+                                </IconButton>
+                            </Badge>
+                        </Tooltip>
+
                         <IconButton onClick={handleEndCall} className={styles.endCallBtn}>
                             <CallEndIcon />
                         </IconButton>
                     </div>
+
+                    <Snackbar
+                        open={copied}
+                        autoHideDuration={2000}
+                        onClose={() => setCopied(false)}
+                        message="Invite link copied to clipboard!"
+                    />
 
                     {showModal && (
                         <div className={styles.chatRoom}>
