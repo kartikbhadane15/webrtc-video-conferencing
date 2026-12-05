@@ -16,6 +16,8 @@ export const connectToSocket = (server) => {
 
     io.on("connection", (socket) => {
 
+        console.log("New connection established with socket id: ", socket.id);
+
         socket.on("join-call", (path) => {
 
             if (connections[path] === undefined) {

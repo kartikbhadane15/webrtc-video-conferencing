@@ -1,5 +1,11 @@
 import express from "express";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+
+const envPath = new URL("../.env", import.meta.url);
+if (existsSync(envPath)) {
+  process.loadEnvFile(envPath);
+}
 
 import { Server } from "socket.io";
 
@@ -26,9 +32,11 @@ app.use("/api/v1/users", userRoutes);
 // });
 
 const start = async () => {
-  const connectionDb = await mongoose.connect(
-    "mongodb+srv://kartikbhadane004_db_user:kartik123@cluster0.isrsvls.mongodb.net/"
-  );
+  if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI is not set in environment variables");
+  }
+
+  const connectionDb = await mongoose.connect(process.env.MONGO_URI);
 
   console.log(`MONGO Connected DB Host: ${connectionDb.connection.host}`);
 

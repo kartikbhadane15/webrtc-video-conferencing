@@ -127,8 +127,6 @@ export default function VideoMeetComponent() {
             console.log("SET STATE HAS ", video, audio);
 
         }
-
-
     }, [video, audio])
     let getMedia = () => {
         setVideo(videoAvailable);
