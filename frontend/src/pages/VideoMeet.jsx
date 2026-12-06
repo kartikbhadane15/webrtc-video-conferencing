@@ -17,6 +17,10 @@ import CheckIcon from '@mui/icons-material/Check'
 import PeopleIcon from '@mui/icons-material/People'
 import PanToolIcon from '@mui/icons-material/PanTool'
 import EmojiEmotionsIcon from '@mui/icons-material/EmojiEmotions'
+import LockIcon from '@mui/icons-material/Lock'
+import LockOpenIcon from '@mui/icons-material/LockOpen'
+import PushPinIcon from '@mui/icons-material/PushPin'
+import PersonRemoveIcon from '@mui/icons-material/PersonRemove'
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import server from '../environment';
 
@@ -88,6 +92,20 @@ export default function VideoMeetComponent() {
     let [showReactions, setShowReactions] = useState(false)
 
     let [showParticipants, setShowParticipants] = useState(false)
+
+    let [mediaStates, setMediaStates] = useState({})
+
+    let [adminId, setAdminId] = useState(null)
+
+    let [isRoomLocked, setIsRoomLocked] = useState(false)
+
+    let [pinnedId, setPinnedId] = useState(null)
+
+    let [activeSpeakerId, setActiveSpeakerId] = useState(null)
+
+    let [notice, setNotice] = useState("")
+
+    const audioAnalysersRef = useRef({})
 
     // TODO
     // if(isChrome() === false) {
@@ -180,10 +198,94 @@ export default function VideoMeetComponent() {
     useEffect(() => {
         if (video !== undefined && audio !== undefined) {
             getUserMedia();
+            if (socketRef.current && socketRef.current.connected) {
+                socketRef.current.emit('media-state', { video: video === true, audio: audio === true });
+            }
             console.log("SET STATE HAS ", video, audio);
 
         }
     }, [video, audio])
+
+    useEffect(() => {
+        if (askForUsername) return;
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+
+        const getAnalyserLevel = (key, stream) => {
+            if (!stream || stream.getAudioTracks().length === 0) return 0;
+            try {
+                let entry = audioAnalysersRef.current[key];
+                if (!entry || entry.stream !== stream) {
+                    if (entry?.ctx) {
+                        entry.ctx.close().catch(() => {});
+                    }
+                    const ctx = new AudioCtx();
+                    const source = ctx.createMediaStreamSource(stream);
+                    const analyser = ctx.createAnalyser();
+                    analyser.fftSize = 256;
+                    source.connect(analyser);
+                    entry = {
+                        stream,
+                        ctx,
+                        analyser,
+                        dataArray: new Uint8Array(analyser.frequencyBinCount),
+                    };
+                    audioAnalysersRef.current[key] = entry;
+                }
+                if (entry.ctx.state === 'suspended') {
+                    entry.ctx.resume().catch(() => {});
+                }
+                entry.analyser.getByteFrequencyData(entry.dataArray);
+                let sum = 0;
+                for (let i = 0; i < entry.dataArray.length; i++) {
+                    sum += entry.dataArray[i];
+                }
+                return sum / entry.dataArray.length;
+            } catch (e) {
+                return 0;
+            }
+        };
+
+        const interval = setInterval(() => {
+            let loudestId = null;
+            let maxLevel = 16;
+
+            if (audio === true && window.localStream) {
+                const localLevel = getAnalyserLevel('local', window.localStream);
+                if (localLevel > maxLevel) {
+                    maxLevel = localLevel;
+                    loudestId = socketIdRef.current || 'local';
+                }
+            }
+
+            videos.forEach((v) => {
+                if (mediaStates[v.socketId]?.audio === false) return;
+                const level = getAnalyserLevel(v.socketId, v.stream);
+                if (level > maxLevel) {
+                    maxLevel = level;
+                    loudestId = v.socketId;
+                }
+            });
+
+            setActiveSpeakerId(loudestId);
+        }, 250);
+
+        return () => {
+            clearInterval(interval);
+        };
+    }, [askForUsername, videos, audio, mediaStates])
+
+    useEffect(() => {
+        return () => {
+            Object.values(audioAnalysersRef.current).forEach((entry) => {
+                try {
+                    entry?.ctx?.close();
+                } catch (e) { }
+            });
+            audioAnalysersRef.current = {};
+        };
+    }, [])
     let getMedia = () => {
         setVideo((prev) => (prev !== undefined ? prev : videoAvailable));
         setAudio((prev) => (prev !== undefined ? prev : audioAvailable));
@@ -371,12 +473,47 @@ export default function VideoMeetComponent() {
             }, 2200);
         })
 
+        socketRef.current.on('media-state', (id, state) => {
+            setMediaStates((prev) => ({ ...prev, [id]: state }));
+        })
+
+        socketRef.current.on('admin-changed', (newAdminId) => {
+            setAdminId(newAdminId);
+        })
+
+        socketRef.current.on('room-lock-changed', (locked) => {
+            setIsRoomLocked(Boolean(locked));
+            setNotice(locked ? "Room has been locked by the host" : "Room has been unlocked by the host");
+        })
+
+        socketRef.current.on('force-mute', () => {
+            setAudio(false);
+            setNotice("You were muted by the host");
+        })
+
+        socketRef.current.on('kicked', () => {
+            setNotice("You were removed from the meeting by the host");
+            setTimeout(() => {
+                handleEndCall();
+            }, 1200);
+        })
+
+        socketRef.current.on('room-locked', () => {
+            setNotice("This meeting room is locked by the host");
+            setAskForUsername(true);
+            if (socketRef.current) {
+                socketRef.current.disconnect();
+                socketRef.current = null;
+            }
+        })
+
         socketRef.current.on('user-left', (id) => {
             setVideos((videos) => {
                 const updatedVideos = videos.filter((video) => video.socketId !== id);
                 videoRef.current = updatedVideos;
                 return updatedVideos;
             });
+            setPinnedId((prev) => (prev === id ? null : prev));
             setParticipants((prev) => {
                 const next = { ...prev };
                 delete next[id];
@@ -387,6 +524,17 @@ export default function VideoMeetComponent() {
                 delete next[id];
                 return next;
             });
+            setMediaStates((prev) => {
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            });
+            if (audioAnalysersRef.current[id]) {
+                try {
+                    audioAnalysersRef.current[id].ctx?.close();
+                } catch (e) { }
+                delete audioAnalysersRef.current[id];
+            }
             if (connections[id]) {
                 try {
                     connections[id].close();
@@ -395,9 +543,15 @@ export default function VideoMeetComponent() {
             }
         })
 
-        socketRef.current.on('user-joined', (id, clients, roomUsers) => {
+        socketRef.current.on('user-joined', (id, clients, roomUsers, roomMeta) => {
             if (roomUsers && typeof roomUsers === 'object') {
                 setParticipants(roomUsers);
+            }
+            if (roomMeta && typeof roomMeta === 'object') {
+                if (roomMeta.adminId) setAdminId(roomMeta.adminId);
+                if (roomMeta.mediaStates) setMediaStates(roomMeta.mediaStates);
+                if (roomMeta.raisedHands) setRaisedHands(roomMeta.raisedHands);
+                if (typeof roomMeta.isLocked === 'boolean') setIsRoomLocked(roomMeta.isLocked);
             }
             if (!Array.isArray(clients)) return;
             clients.forEach((socketListId) => {
@@ -468,7 +622,10 @@ export default function VideoMeetComponent() {
             })
 
         socketRef.current.on('connect', () => {
-            socketRef.current.emit('join-call', window.location.href, username)
+            socketRef.current.emit('join-call', window.location.href, username, {
+                video: video === true,
+                audio: audio === true,
+            })
             socketIdRef.current = socketRef.current.id
         })
     }
@@ -591,6 +748,81 @@ export default function VideoMeetComponent() {
     const participantEntries = Object.keys(participants).length > 0
         ? Object.entries(participants)
         : [[socketIdRef.current || 'local', username.trim() || 'You']];
+    const isAdmin = Boolean(adminId && socketIdRef.current && adminId === socketIdRef.current);
+
+    const handleToggleRoomLock = () => {
+        if (!isAdmin || !socketRef.current) return;
+        socketRef.current.emit('toggle-room-lock', !isRoomLocked);
+    };
+
+    const handleAdminMute = (targetId) => {
+        if (!isAdmin || !socketRef.current) return;
+        socketRef.current.emit('admin-mute', targetId);
+    };
+
+    const handleAdminKick = (targetId) => {
+        if (!isAdmin || !socketRef.current) return;
+        socketRef.current.emit('admin-kick', targetId);
+    };
+
+    const pinnedVideo = pinnedId ? videos.find((v) => v.socketId === pinnedId) : null;
+    const stripVideos = pinnedVideo ? videos.filter((v) => v.socketId !== pinnedId) : [];
+
+    const renderRemoteTile = (videoItem) => {
+        const displayName = participants[videoItem.socketId] || "Guest";
+        const peerMedia = mediaStates[videoItem.socketId] || { video: true, audio: true };
+        const isMuted = peerMedia.audio === false;
+        const isCamOff = peerMedia.video === false;
+        const isHost = videoItem.socketId === adminId;
+        const isSpeaking = activeSpeakerId === videoItem.socketId && !isMuted;
+        const isPinned = pinnedId === videoItem.socketId;
+
+        return (
+            <div
+                className={`${styles.remoteVideoTile} ${isSpeaking ? styles.activeSpeaker : ''}`}
+                key={videoItem.socketId}
+                onClick={() => setPinnedId((prev) => (prev === videoItem.socketId ? null : videoItem.socketId))}
+                title={isPinned ? "Click to unpin" : "Click to spotlight"}
+            >
+                <video
+                    data-socket={videoItem.socketId}
+                    ref={ref => {
+                        if (ref && videoItem.stream) {
+                            ref.srcObject = videoItem.stream;
+                        }
+                    }}
+                    autoPlay
+                />
+                {isCamOff && (
+                    <div className={styles.cameraOffOverlay}>
+                        <span className={styles.cameraOffAvatar}>{displayName.charAt(0)}</span>
+                        <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Camera off</span>
+                    </div>
+                )}
+                <div className={styles.tileTopLeft}>
+                    {isHost && <span className={styles.hostPill}>Host</span>}
+                    {isMuted && (
+                        <span className={styles.mutedPill}>
+                            <MicOffIcon sx={{ fontSize: 14 }} />
+                        </span>
+                    )}
+                </div>
+                <span className={styles.videoNameTag}>{displayName}</span>
+                {raisedHands[videoItem.socketId] && (
+                    <span className={styles.handRaisedBadge}>✋ Raised</span>
+                )}
+                <span className={styles.pinBadge}>
+                    <PushPinIcon sx={{ fontSize: 13 }} />
+                    {isPinned ? "Pinned" : "Pin"}
+                </span>
+                {reactions[videoItem.socketId] && (
+                    <span key={reactions[videoItem.socketId].id} className={styles.floatingReaction}>
+                        {reactions[videoItem.socketId].emoji}
+                    </span>
+                )}
+            </div>
+        );
+    };
 
 
     return (
@@ -664,38 +896,41 @@ export default function VideoMeetComponent() {
                                 <h3>Waiting for others to join...</h3>
                                 <p>Share this room URL so participants can connect.</p>
                             </div>
+                        ) : pinnedVideo ? (
+                            <div className={styles.spotlightLayout}>
+                                <div className={styles.spotlightMain}>
+                                    {renderRemoteTile(pinnedVideo)}
+                                </div>
+                                {stripVideos.length > 0 && (
+                                    <div className={styles.spotlightStrip}>
+                                        {stripVideos.map((v) => renderRemoteTile(v))}
+                                    </div>
+                                )}
+                            </div>
                         ) : (
                             <div className={styles.conferenceView}>
-                                {videos.map((video) => (
-                                    <div className={styles.remoteVideoTile} key={video.socketId}>
-                                        <video
-                                            data-socket={video.socketId}
-                                            ref={ref => {
-                                                if (ref && video.stream) {
-                                                    ref.srcObject = video.stream;
-                                                }
-                                            }}
-                                            autoPlay
-                                        />
-                                        <span className={styles.videoNameTag}>
-                                            {participants[video.socketId] || "Guest"}
-                                        </span>
-                                        {raisedHands[video.socketId] && (
-                                            <span className={styles.handRaisedBadge}>✋ Raised</span>
-                                        )}
-                                        {reactions[video.socketId] && (
-                                            <span key={reactions[video.socketId].id} className={styles.floatingReaction}>
-                                                {reactions[video.socketId].emoji}
-                                            </span>
-                                        )}
-                                    </div>
-                                ))}
+                                {videos.map((v) => renderRemoteTile(v))}
                             </div>
                         )}
                     </div>
 
-                    <div className={styles.localVideoWrapper}>
+                    <div className={`${styles.localVideoWrapper} ${activeSpeakerId === (socketIdRef.current || 'local') && audio === true ? styles.activeSpeaker : ''}`}>
                         <video className={styles.meetUserVideo} ref={localVideoref} autoPlay muted></video>
+                        {video !== true && (
+                            <div className={styles.cameraOffOverlay}>
+                                <span className={styles.cameraOffAvatar} style={{ width: 44, height: 44, fontSize: '1.1rem' }}>
+                                    {(username.trim() || "Y").charAt(0)}
+                                </span>
+                            </div>
+                        )}
+                        <div className={styles.tileTopLeft}>
+                            {isAdmin && <span className={styles.hostPill}>Host</span>}
+                            {audio !== true && (
+                                <span className={styles.mutedPill}>
+                                    <MicOffIcon sx={{ fontSize: 13 }} />
+                                </span>
+                            )}
+                        </div>
                         <span className={styles.videoNameTag}>
                             {username.trim() || "You"} (You)
                         </span>
@@ -797,16 +1032,30 @@ export default function VideoMeetComponent() {
                             </Badge>
                         </Tooltip>
 
+                        {isAdmin && (
+                            <Tooltip title={isRoomLocked ? "Unlock room" : "Lock room"}>
+                                <IconButton
+                                    onClick={handleToggleRoomLock}
+                                    className={`${styles.controlBtn} ${isRoomLocked ? styles.controlBtnActive : ''}`}
+                                >
+                                    {isRoomLocked ? <LockIcon /> : <LockOpenIcon />}
+                                </IconButton>
+                            </Tooltip>
+                        )}
+
                         <IconButton onClick={handleEndCall} className={styles.endCallBtn}>
                             <CallEndIcon />
                         </IconButton>
                     </div>
 
                     <Snackbar
-                        open={copied}
-                        autoHideDuration={2000}
-                        onClose={() => setCopied(false)}
-                        message="Invite link copied to clipboard!"
+                        open={copied || Boolean(notice)}
+                        autoHideDuration={2500}
+                        onClose={() => {
+                            setCopied(false);
+                            setNotice("");
+                        }}
+                        message={copied ? "Invite link copied to clipboard!" : notice}
                     />
 
                     {showParticipants && (
@@ -824,6 +1073,8 @@ export default function VideoMeetComponent() {
                                         const isMe = id === socketIdRef.current || id === 'local';
                                         const displayName = name || 'Guest';
                                         const isRaised = isMe ? handRaised : Boolean(raisedHands[id]);
+                                        const isRowHost = id === adminId;
+                                        const isRowMuted = isMe ? audio !== true : mediaStates[id]?.audio === false;
                                         return (
                                             <div className={styles.participantRow} key={id}>
                                                 <div className={styles.participantInfo}>
@@ -833,8 +1084,34 @@ export default function VideoMeetComponent() {
                                                     <span className={styles.participantName}>
                                                         {displayName}{isMe ? ' (You)' : ''}
                                                     </span>
+                                                    {isRowHost && <span className={styles.hostTagSmall}>Host</span>}
                                                 </div>
-                                                {isRaised && <span title="Hand raised">✋</span>}
+                                                <div className={styles.participantActions}>
+                                                    {isRaised && <span title="Hand raised">✋</span>}
+                                                    {isRowMuted && <MicOffIcon sx={{ fontSize: 16, color: '#f87171' }} />}
+                                                    {isAdmin && !isMe && (
+                                                        <>
+                                                            <Tooltip title="Mute participant">
+                                                                <IconButton
+                                                                    size="small"
+                                                                    onClick={() => handleAdminMute(id)}
+                                                                    sx={{ color: '#94a3b8' }}
+                                                                >
+                                                                    <MicOffIcon fontSize="small" />
+                                                                </IconButton>
+                                                            </Tooltip>
+                                                            <Tooltip title="Remove participant">
+                                                                <IconButton
+                                                                    size="small"
+                                                                    onClick={() => handleAdminKick(id)}
+                                                                    sx={{ color: '#f87171' }}
+                                                                >
+                                                                    <PersonRemoveIcon fontSize="small" />
+                                                                </IconButton>
+                                                            </Tooltip>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                         );
                                     })}

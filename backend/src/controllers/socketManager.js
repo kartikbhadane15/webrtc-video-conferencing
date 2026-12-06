@@ -5,6 +5,9 @@ let messages = {}
 let timeOnline = {}
 let usernames = {}
 let raisedHands = {}
+let mediaStates = {}
+let admins = {}
+let lockedRooms = {}
 
 const findRoomBySocketId = (socketId) => {
     for (const [roomKey, members] of Object.entries(connections)) {
@@ -29,7 +32,12 @@ export const connectToSocket = (server) => {
 
         console.log("New connection established with socket id: ", socket.id);
 
-        socket.on("join-call", (path, username) => {
+        socket.on("join-call", (path, username, initialMediaState) => {
+
+            if (lockedRooms[path] && connections[path] && connections[path].length > 0) {
+                io.to(socket.id).emit("room-locked");
+                return;
+            }
 
             if (connections[path] === undefined) {
                 connections[path] = [];
@@ -50,6 +58,10 @@ export const connectToSocket = (server) => {
                     delete usernames[oldId];
                     delete raisedHands[oldId];
                     delete timeOnline[oldId];
+                    delete mediaStates[oldId];
+                    if (admins[path] === oldId) {
+                        admins[path] = socket.id;
+                    }
 
                     connections[path].forEach((elem) => {
                         io.to(elem).emit("user-left", oldId);
@@ -66,16 +78,35 @@ export const connectToSocket = (server) => {
                 connections[path].push(socket.id);
             }
 
+            if (!admins[path] || !connections[path].includes(admins[path])) {
+                admins[path] = socket.id;
+            }
+
             timeOnline[socket.id] = new Date();
             usernames[socket.id] = displayName;
+            mediaStates[socket.id] = {
+                video: initialMediaState?.video !== false,
+                audio: initialMediaState?.audio !== false,
+            };
 
             const roomUsers = {};
+            const roomMediaStates = {};
+            const roomRaisedHands = {};
             connections[path].forEach((id) => {
                 roomUsers[id] = usernames[id] || "Guest";
+                roomMediaStates[id] = mediaStates[id] || { video: true, audio: true };
+                if (raisedHands[id]) {
+                    roomRaisedHands[id] = true;
+                }
             });
 
             for(let a = 0; a < connections[path].length; a++) {
-                io.to(connections[path][a]).emit("user-joined", socket.id, connections[path], roomUsers);
+                io.to(connections[path][a]).emit("user-joined", socket.id, connections[path], roomUsers, {
+                    adminId: admins[path],
+                    mediaStates: roomMediaStates,
+                    raisedHands: roomRaisedHands,
+                    isLocked: Boolean(lockedRooms[path]),
+                });
             }
 
             if(messages[path] !== undefined) {
@@ -144,12 +175,52 @@ export const connectToSocket = (server) => {
             });
         });
 
+        socket.on("media-state", (state) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom) return;
+
+            mediaStates[socket.id] = {
+                video: Boolean(state?.video),
+                audio: Boolean(state?.audio),
+            };
+
+            connections[matchingRoom].forEach((elem) => {
+                io.to(elem).emit("media-state", socket.id, mediaStates[socket.id]);
+            });
+        });
+
+        socket.on("admin-mute", (targetId) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom || admins[matchingRoom] !== socket.id) return;
+            io.to(targetId).emit("force-mute");
+        });
+
+        socket.on("admin-kick", (targetId) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom || admins[matchingRoom] !== socket.id || targetId === socket.id) return;
+            io.to(targetId).emit("kicked");
+            const targetSocket = io.sockets.sockets.get(targetId);
+            if (targetSocket) {
+                targetSocket.disconnect(true);
+            }
+        });
+
+        socket.on("toggle-room-lock", (isLocked) => {
+            const matchingRoom = findRoomBySocketId(socket.id);
+            if (!matchingRoom || admins[matchingRoom] !== socket.id) return;
+            lockedRooms[matchingRoom] = Boolean(isLocked);
+            connections[matchingRoom].forEach((elem) => {
+                io.to(elem).emit("room-lock-changed", lockedRooms[matchingRoom]);
+            });
+        });
+
         socket.on("disconnect", () => {
 
             var diffTime = Math.abs(timeOnline[socket.id] - new Date());
             delete timeOnline[socket.id];
             delete usernames[socket.id];
             delete raisedHands[socket.id];
+            delete mediaStates[socket.id];
 
             for (const [roomKey, value] of Object.entries(connections)) {
                 const index = value.indexOf(socket.id);
@@ -162,6 +233,13 @@ export const connectToSocket = (server) => {
 
                     if (connections[roomKey].length === 0) {
                         delete connections[roomKey];
+                        delete admins[roomKey];
+                        delete lockedRooms[roomKey];
+                    } else if (admins[roomKey] === socket.id) {
+                        admins[roomKey] = connections[roomKey][0];
+                        connections[roomKey].forEach((elem) => {
+                            io.to(elem).emit("admin-changed", admins[roomKey]);
+                        });
                     }
                     break;
                 }
