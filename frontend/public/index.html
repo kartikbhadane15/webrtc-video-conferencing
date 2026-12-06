@@ -31,6 +31,13 @@
       Learn how to configure a non-root public URL by running `npm run build`.
     -->
     <title>MeetFlow — Video Conferencing</title>
+    <script>
+      window.addEventListener('error', function (e) {
+        if (e.message === 'Script error.' || (e.message && e.message.indexOf('ResizeObserver') !== -1)) {
+          e.stopImmediatePropagation();
+        }
+      }, true);
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

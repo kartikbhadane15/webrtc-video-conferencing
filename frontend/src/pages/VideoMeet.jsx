@@ -212,7 +212,9 @@ export default function VideoMeetComponent() {
         } catch (e) { console.log(e) }
 
         window.localStream = stream
-        localVideoref.current.srcObject = stream
+        if (localVideoref.current) {
+            localVideoref.current.srcObject = stream
+        }
 
         for (let id in connections) {
             if (id === socketIdRef.current) continue
@@ -223,10 +225,10 @@ export default function VideoMeetComponent() {
                 console.log(description)
                 connections[id].setLocalDescription(description)
                     .then(() => {
-                        socketRef.current.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
+                        socketRef.current?.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
                     })
                     .catch(e => console.log(e))
-            })
+            }).catch(e => console.log(e))
         }
 
         stream.getTracks().forEach(track => track.onended = () => {
@@ -240,7 +242,9 @@ export default function VideoMeetComponent() {
 
             let blackSilence = (...args) => new MediaStream([black(...args), silence()])
             window.localStream = blackSilence()
-            localVideoref.current.srcObject = window.localStream
+            if (localVideoref.current) {
+                localVideoref.current.srcObject = window.localStream
+            }
 
             for (let id in connections) {
                 addLocalStreamToPeer(connections[id], window.localStream)
@@ -248,10 +252,10 @@ export default function VideoMeetComponent() {
                 connections[id].createOffer().then((description) => {
                     connections[id].setLocalDescription(description)
                         .then(() => {
-                            socketRef.current.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
+                            socketRef.current?.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
                         })
                         .catch(e => console.log(e))
-                })
+                }).catch(e => console.log(e))
             }
         })
     }
@@ -281,7 +285,9 @@ export default function VideoMeetComponent() {
         } catch (e) { console.log(e) }
 
         window.localStream = stream
-        localVideoref.current.srcObject = stream
+        if (localVideoref.current) {
+            localVideoref.current.srcObject = stream
+        }
 
         for (let id in connections) {
             if (id === socketIdRef.current) continue
@@ -291,10 +297,10 @@ export default function VideoMeetComponent() {
             connections[id].createOffer().then((description) => {
                 connections[id].setLocalDescription(description)
                     .then(() => {
-                        socketRef.current.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
+                        socketRef.current?.emit('signal', id, JSON.stringify({ 'sdp': connections[id].localDescription }))
                     })
                     .catch(e => console.log(e))
-            })
+            }).catch(e => console.log(e))
         }
 
         stream.getTracks().forEach(track => track.onended = () => {
@@ -307,7 +313,9 @@ export default function VideoMeetComponent() {
 
             let blackSilence = (...args) => new MediaStream([black(...args), silence()])
             window.localStream = blackSilence()
-            localVideoref.current.srcObject = window.localStream
+            if (localVideoref.current) {
+                localVideoref.current.srcObject = window.localStream
+            }
 
             getUserMedia()
 
@@ -317,7 +325,7 @@ export default function VideoMeetComponent() {
     let gotMessageFromServer = (fromId, message) => {
         var signal = JSON.parse(message)
 
-        if (fromId !== socketIdRef.current) {
+        if (fromId !== socketIdRef.current && connections[fromId]) {
             if (signal.sdp) {
                 connections[fromId].setRemoteDescription(new RTCSessionDescription(signal.sdp)).then(() => {
                     if (signal.sdp.type === 'offer') {
@@ -451,10 +459,10 @@ export default function VideoMeetComponent() {
                         connections[id2].createOffer().then((description) => {
                             connections[id2].setLocalDescription(description)
                                 .then(() => {
-                                    socketRef.current.emit('signal', id2, JSON.stringify({ 'sdp': connections[id2].localDescription }))
+                                    socketRef.current?.emit('signal', id2, JSON.stringify({ 'sdp': connections[id2].localDescription }))
                                 })
                                 .catch(e => console.log(e))
-                        })
+                        }).catch(e => console.log(e))
                     }
                 }
             })
